@@ -1,0 +1,188 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import type { Limit } from '../types'
+
+const PANE = 'usage-ring'
+const TITLE = '使用量'
+const limits = atom({ plugin: 'usage-ring', key: 'limits' } as const, [], {
+  shape: 'limits-1',
+})
+
+const NAMES: Record<string, string> = {
+  seven_day: '週間',
+  five_hour: '5時間',
+  spend_limit: '利用上限',
+}
+
+const nameOf = (kind: string) => NAMES[kind] ?? kind
+const leftOf = (l: Limit) => Math.max(0, Math.round(100 - l.percentUsed))
+
+const colorOf = (left: number) =>
+  left <= 10 ? '#e5484d' : left <= 30 ? '#f5a524' : '#4f8cff'
+
+// リセット日時を日本時間で「11/25(火) 9:00」の形に
+const WEEK = ['日', '月', '火', '水', '木', '金', '土']
+const resetText = (iso?: string) => {
+  if (!iso) return ''
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return ''
+  const d = new Date(t + 9 * 3600 * 1000)
+  const mm = String(d.getUTCMinutes()).padStart(2, '0')
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEK[d.getUTCDay()]}) ${d.getUTCHours()}:${mm} リセット`
+}
+
+// 残りの割合を円の記号で（多いほど塗りつぶし）
+const glyphOf = (left: number) =>
+  left >= 88 ? '●' : left >= 63 ? '◕' : left >= 38 ? '◑' : left >= 13 ? '◔' : '○'
+
+// 円形アイコン（残りの割合だけ色の弧を描く）
+const ring = (left: number | null, size: number) => {
+  const r = 15
+  const c = 2 * Math.PI * r
+  const arc = left === null ? 0 : (c * left) / 100
+  const color = left === null ? '#888888' : colorOf(left)
+  const label = left === null ? '–' : String(left)
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 40 40">
+<circle cx="20" cy="20" r="${r}" fill="none" stroke="#8888884d" stroke-width="4"/>
+<circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round"
+ stroke-dasharray="${arc.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 20 20)"/>
+<text x="20" y="24.5" text-anchor="middle" font-family="-apple-system, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#888888">${label}</text>
+</svg>`
+}
+
+
+async function save($: EngineInterface, list: readonly Limit[]) {
+  const copy = list.map(l => ({ kind: l.kind, percentUsed: l.percentUsed, resetsAt: l.resetsAt }))
+  await update($, limits, () => copy)
+  // 入力欄の下の行は SessionMode の描画で出すので、文字だけの行は消す
+  $.ui.status(undefined)
+}
+
+// 5時間 → 週間 → その他 の順で全部の枠を並べる
+const ORDER = ['five_hour', 'seven_day']
+const sorted = (list: readonly Limit[]) =>
+  [...list].sort((a, b) => {
+    const ia = ORDER.indexOf(a.kind)
+    const ib = ORDER.indexOf(b.kind)
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+  })
+const allText = (list: readonly Limit[]) =>
+  list.length
+    ? sorted(list).map(l => `${nameOf(l.kind)}・残り${leftOf(l)}%`).join(' ／ ')
+    : '使用量：未取得'
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await $.command.register({
+      name: 'usage-ring',
+      description: '使用量（利用上限の残り）の表示を開く',
+    })
+    const ran = await next(e)
+    try {
+      const u = await $.session.usage()
+      if (u.rateLimits.length) await save($, u.rateLimits)
+    } catch {
+      // 取得できなくても表示は続ける
+    }
+    void $.ui.open({ id: PANE, title: TITLE, placement: 'widget' })
+    return ran
+  })
+
+  on('session.measure', async ($, e, next) => {
+    if (e.changed.includes('rateLimits')) await save($, e.rateLimits)
+    return next(e)
+  })
+
+  on('command.run', { command: 'usage-ring' }, async $ => {
+    const r = await $.ui.open({ id: PANE, title: TITLE })
+    return {
+      text: r.isPlaced
+        ? '使用量の表示を開きました（右側のパネル）。'
+        : `表示できませんでした: ${r.reason}`,
+    }
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const els = $.ui.resolve(e)
+    const { Box, Text } = els
+    const Svg = 'Svg' in els ? els.Svg : undefined
+    const list = await read($, limits)
+
+    // 隅の小さなアイコン（デスクトップで最小化した形）
+    if (e.props.placement === 'widget') {
+      if (list.length === 0) return <Text bold>{allText(list)}</Text>
+      return (
+        <Box flexDirection="row" alignItems="center" gap={2}>
+          {sorted(list).map(l => (
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              {Svg ? (
+                <Svg source={ring(leftOf(l), 32)} alt={`${nameOf(l.kind)} 残り${leftOf(l)}%`} width={32} height={32} />
+              ) : null}
+              <Text bold>
+                {nameOf(l.kind)}・残り{leftOf(l)}%
+              </Text>
+            </Box>
+          ))}
+        </Box>
+      )
+    }
+
+    // 広げたときの詳細
+    if (list.length === 0) {
+      return (
+        <Box flexDirection="column">
+          <Text>まだ使用量が届いていません。</Text>
+          <Text dimColor>1回やり取りすると表示されます（サブスクリプション契約時のみ）。</Text>
+        </Box>
+      )
+    }
+    return (
+      <Box flexDirection="column" gap={1}>
+        {sorted(list).map(l => {
+          const left = leftOf(l)
+          return (
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              {Svg ? <Svg source={ring(left, 40)} alt={`${nameOf(l.kind)} 残り${left}%`} width={40} height={40} /> : null}
+              <Box flexDirection="column">
+                <Text bold>
+                  {nameOf(l.kind)}・残り{left}%
+                </Text>
+                <Text dimColor>{resetText(l.resetsAt) || `使用 ${l.percentUsed}%`}</Text>
+              </Box>
+            </Box>
+          )
+        })}
+      </Box>
+    )
+  })
+
+  // 入力欄の下（「自動」などが並ぶ行）に、残量に応じた円の記号と%を出す
+  // この行は絵（Svg）が描かれないので、文字の円記号で表す
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+    const list = await read($, limits)
+    if (list.length === 0) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const engine = await next(e)
+    return (
+      <Box flexDirection="row" alignItems="center" gap={2}>
+        {sorted(list).map((l, i) => {
+          const left = leftOf(l)
+          return (
+            <Box flexDirection="row" alignItems="center">
+              {i > 0 ? <Text>{'  '}</Text> : null}
+              <Text color={colorOf(left)} size="title">
+                {glyphOf(left)}
+              </Text>
+              <Text dimColor>
+                {' '}
+                {nameOf(l.kind)} {left}%
+              </Text>
+            </Box>
+          )
+        })}
+        {engine}
+      </Box>
+    )
+  })
+}
