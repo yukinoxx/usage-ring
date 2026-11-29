@@ -29,7 +29,8 @@ async function codexStateRoot($: EngineInterface) {
 }
 
 // 記録上「作業中」で、しかも実際にその処理が動いている Codex だけを数える
-async function scanCodex($: EngineInterface): Promise<CodexJob[]> {
+// 記録の読み取りに失敗したとき（Codex が書き込み中など）は undefined を返し、前の表示を保つ
+async function scanCodex($: EngineInterface): Promise<CodexJob[] | undefined> {
   let root: string
   let dirs
   try {
@@ -49,7 +50,8 @@ async function scanCodex($: EngineInterface): Promise<CodexJob[]> {
         }
       }
     } catch {
-      // 読めないフォルダは飛ばす
+      // state.json が無いフォルダは飛ばす。あるのに読めないときは今回の確認を見送る
+      if (await $.fs.exists(`${root}/${d.name}/state.json`).catch(() => false)) return undefined
     }
   }
   if (found.length === 0) return []
@@ -61,16 +63,20 @@ async function scanCodex($: EngineInterface): Promise<CodexJob[]> {
       if (m && m[1] && m[2]?.includes('codex')) alive.add(Number(m[1]))
     }
   } catch {
-    return []
+    return undefined
   }
   return found.filter(j => alive.has(j.pid)).map(j => ({ id: j.id ?? String(j.pid), startedAt: j.startedAt }))
 }
 
+// 経過時間（分）が変わったときも書き直すので、表示の「〇分」が進む
+const keyOf = (list: readonly CodexJob[]) =>
+  list.map(j => `${j.id}|${j.startedAt ?? ''}|${elapsed(j.startedAt)}`).join(',')
+
 async function refreshCodex($: EngineInterface) {
   const next = await scanCodex($)
+  if (next === undefined) return
   const prev = await read($, codex)
-  const same = prev.length === next.length && prev.every((x, i) => x.id === next[i]?.id)
-  if (!same) await update($, codex, () => next)
+  if (keyOf(prev) !== keyOf(next)) await update($, codex, () => next)
 }
 
 // 作業を始めてからの時間（「12分」「1h5m」）
@@ -89,7 +95,7 @@ const NAMES: Record<string, string> = {
 }
 
 const nameOf = (kind: string) => NAMES[kind] ?? kind
-const leftOf = (l: Limit) => Math.max(0, Math.round(100 - l.percentUsed))
+const leftOf = (l: Limit) => Math.min(100, Math.max(0, Math.round(100 - l.percentUsed)))
 
 const colorOf = (left: number) =>
   left <= 10 ? '#e5484d' : left <= 30 ? '#f5a524' : '#4f8cff'
@@ -234,7 +240,7 @@ export const register: Register = on => {
 
   // 入力欄の下（「自動」などが並ぶ行）に、残量に応じた円の記号と%を出す
   // この行は絵（Svg）が描かれないので、文字の円記号で表す
-  // Codex が作業中なら、その右に「⚙ Codex 12分」を足す（行が狭いので短く）
+  // Codex が作業中なら、その右に「◉3分」を足す（行が狭いので短く）
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     const list = await read($, limits)
     const jobs = await read($, codex)
@@ -242,9 +248,10 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     const engine = await next(e)
     const time = elapsed(jobs[0]?.startedAt)
-    const codexLabel = jobs.length > 1 ? `Codex×${jobs.length}` : `Codex${time ? ` ${time}` : ''}`
+    // 行の幅に限りがあるので「◉3分」「◉×2」と最小限に（緑の◉＝Codex。残量の●○と同じ大きさの図形）
+    const codexLabel = jobs.length > 1 ? `×${jobs.length}` : time
     return (
-      <Box flexDirection="row" alignItems="center" gap={2}>
+      <Box flexDirection="row" alignItems="center" gap={1}>
         {sorted(list).map((l, i) => {
           const left = leftOf(l)
           return (
@@ -263,9 +270,9 @@ export const register: Register = on => {
         {jobs.length > 0 ? (
           <Box flexDirection="row" alignItems="center">
             <Text color={CODEX_COLOR} size="title">
-              ⚙
+              ◉
             </Text>
-            <Text dimColor> {codexLabel}</Text>
+            {codexLabel ? <Text dimColor>{codexLabel}</Text> : null}
           </Box>
         ) : null}
         {engine}

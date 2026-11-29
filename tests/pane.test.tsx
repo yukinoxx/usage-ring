@@ -67,7 +67,7 @@ test('codex badge shows beside the meter while a job runs', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   const ui = await $.ui.mount({ plugin: 'usage-ring', component: 'SessionMode', surface: 'desktop', props: { modes: [] } } as any)
-  const t = await ui.find({ type: 'Text', text: /Codex/ })
-  expect(t?.text).toContain('Codex 0分')
+  const t = await ui.find({ type: 'Text', text: /^0分$/ })
+  expect(t?.text).toBe('0分')
   await ui.unmount()
 })
