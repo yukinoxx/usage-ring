@@ -37,3 +37,37 @@ test('ring draws in widget and dock', async ($, on) => {
     await ui.unmount()
   }
 })
+
+test('codex badge shows beside the meter while a job runs', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'usage-ring' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: { window: 200000, apiUsage: null },
+      rateLimits: [{ kind: 'five_hour', percentUsed: 10 }],
+    },
+  }))
+  on('process.run', (_, e: any) => ({
+    value: {
+      exitCode: 0,
+      stdout: e.argv[0] === 'printenv' ? '/home/test\n' : '  4242 node /x/codex-companion.mjs task-worker\n',
+      stderr: '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  }))
+  on('ui.status', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('fs.list', () => ({ value: [{ name: 'ws-1', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
+  on('fs.read', () => ({
+    value: JSON.stringify({ jobs: [{ id: 'task-1', status: 'running', pid: 4242, startedAt: new Date().toISOString() }] }),
+  }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ plugin: 'usage-ring', component: 'SessionMode', surface: 'desktop', props: { modes: [] } } as any)
+  const t = await ui.find({ type: 'Text', text: /Codex/ })
+  expect(t?.text).toContain('Codex 0分')
+  await ui.unmount()
+})

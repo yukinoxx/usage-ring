@@ -1,13 +1,86 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Limit } from '../types'
+import type { CodexJob, Limit } from '../types'
 
 const PANE = 'usage-ring'
 const TITLE = '使用量'
 const limits = atom({ plugin: 'usage-ring', key: 'limits' } as const, [], {
   shape: 'limits-1',
 })
+
+// Codex（codex プラグイン）が作業中かどうか
+const codex = atom({ plugin: 'usage-ring', key: 'codex' } as const, [], {
+  shape: 'codex-1',
+})
+const CODEX_POLL_MS = 5000
+const CODEX_COLOR = '#10a37f'
+
+type RawJob = { id?: string; status?: string; pid?: number; startedAt?: string }
+
+// Codex プラグインが作業の記録（state.json）を置く場所
+let codexRoot: string | undefined
+async function codexStateRoot($: EngineInterface) {
+  if (codexRoot === undefined) {
+    const r = await $.process.run(['printenv', 'HOME'])
+    codexRoot = `${r.stdout.trim()}/.claude/plugins/data/codex-openai-codex/state`
+  }
+  return codexRoot
+}
+
+// 記録上「作業中」で、しかも実際にその処理が動いている Codex だけを数える
+async function scanCodex($: EngineInterface): Promise<CodexJob[]> {
+  let root: string
+  let dirs
+  try {
+    root = await codexStateRoot($)
+    dirs = await $.fs.list(root)
+  } catch {
+    return []
+  }
+  const found: (RawJob & { pid: number })[] = []
+  for (const d of dirs) {
+    if (d.kind !== 'dir') continue
+    try {
+      const jobs: RawJob[] = JSON.parse(await $.fs.read(`${root}/${d.name}/state.json`)).jobs ?? []
+      for (const j of jobs) {
+        if ((j.status === 'running' || j.status === 'queued') && typeof j.pid === 'number') {
+          found.push(j as RawJob & { pid: number })
+        }
+      }
+    } catch {
+      // 読めないフォルダは飛ばす
+    }
+  }
+  if (found.length === 0) return []
+  const alive = new Set<number>()
+  try {
+    const r = await $.process.run(['ps', '-o', 'pid=,command=', '-p', found.map(j => j.pid).join(',')])
+    for (const line of r.stdout.split('\n')) {
+      const m = line.trim().match(/^(\d+)\s+(.*)$/)
+      if (m && m[1] && m[2]?.includes('codex')) alive.add(Number(m[1]))
+    }
+  } catch {
+    return []
+  }
+  return found.filter(j => alive.has(j.pid)).map(j => ({ id: j.id ?? String(j.pid), startedAt: j.startedAt }))
+}
+
+async function refreshCodex($: EngineInterface) {
+  const next = await scanCodex($)
+  const prev = await read($, codex)
+  const same = prev.length === next.length && prev.every((x, i) => x.id === next[i]?.id)
+  if (!same) await update($, codex, () => next)
+}
+
+// 作業を始めてからの時間（「12分」「1h5m」）
+const elapsed = (iso?: string) => {
+  if (!iso) return ''
+  const t = Date.parse(iso)
+  if (Number.isNaN(t)) return ''
+  const min = Math.max(0, Math.floor((Date.now() - t) / 60000))
+  return min < 60 ? `${min}分` : `${Math.floor(min / 60)}h${min % 60}m`
+}
 
 const NAMES: Record<string, string> = {
   seven_day: '週間',
@@ -85,6 +158,8 @@ export const register: Register = on => {
     } catch {
       // 取得できなくても表示は続ける
     }
+    await refreshCodex($)
+    $.clock.every(CODEX_POLL_MS, () => refreshCodex($))
     void $.ui.open({ id: PANE, title: TITLE, placement: 'widget' })
     return ran
   })
@@ -159,11 +234,15 @@ export const register: Register = on => {
 
   // 入力欄の下（「自動」などが並ぶ行）に、残量に応じた円の記号と%を出す
   // この行は絵（Svg）が描かれないので、文字の円記号で表す
+  // Codex が作業中なら、その右に「⚙ Codex 12分」を足す（行が狭いので短く）
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     const list = await read($, limits)
-    if (list.length === 0) return next(e)
+    const jobs = await read($, codex)
+    if (list.length === 0 && jobs.length === 0) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const engine = await next(e)
+    const time = elapsed(jobs[0]?.startedAt)
+    const codexLabel = jobs.length > 1 ? `Codex×${jobs.length}` : `Codex${time ? ` ${time}` : ''}`
     return (
       <Box flexDirection="row" alignItems="center" gap={2}>
         {sorted(list).map((l, i) => {
@@ -181,6 +260,14 @@ export const register: Register = on => {
             </Box>
           )
         })}
+        {jobs.length > 0 ? (
+          <Box flexDirection="row" alignItems="center">
+            <Text color={CODEX_COLOR} size="title">
+              ⚙
+            </Text>
+            <Text dimColor> {codexLabel}</Text>
+          </Box>
+        ) : null}
         {engine}
       </Box>
     )
