@@ -95,6 +95,14 @@ const NAMES: Record<string, string> = {
 }
 
 const nameOf = (kind: string) => NAMES[kind] ?? kind
+
+const SHORT_NAMES = new Map([
+  ['five_hour', '5h'],
+  ['seven_day', '週'],
+  ['spend_limit', '上限'],
+])
+
+const shortNameOf = (kind: string) => SHORT_NAMES.get(kind) ?? kind
 const leftOf = (l: Limit) => Math.min(100, Math.max(0, Math.round(100 - l.percentUsed)))
 
 const colorOf = (left: number) =>
@@ -262,7 +270,7 @@ export const register: Register = on => {
               </Text>
               <Text dimColor>
                 {' '}
-                {nameOf(l.kind)} {left}%
+                {shortNameOf(l.kind)} {left}%
               </Text>
             </Box>
           )

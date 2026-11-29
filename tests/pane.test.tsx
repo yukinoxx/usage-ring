@@ -38,6 +38,49 @@ test('ring draws in widget and dock', async ($, on) => {
   }
 })
 
+test('SessionMode shows short limit names', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'usage-ring' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.usage', () => ({
+    value: {
+      startedAt: 0,
+      context: { window: 200000, apiUsage: null },
+      rateLimits: [
+        { kind: 'five_hour', percentUsed: 10 },
+        { kind: 'seven_day', percentUsed: 82 },
+        { kind: 'spend_limit', percentUsed: 25 },
+        { kind: 'other', percentUsed: 50 },
+      ],
+    },
+  }))
+  on('ui.status', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('process.run', () => ({
+    value: {
+      exitCode: 0,
+      stdout: '/home/test\n',
+      stderr: '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  }))
+  on('fs.list', () => ({ value: [] }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...base, component: 'SessionMode', props: { modes: [] } } as any)
+  for (const [pattern, label] of [
+    [/^ ?5h 90%$/, '5h 90%'],
+    [/^ ?週 18%$/, '週 18%'],
+    [/^ ?上限 75%$/, '上限 75%'],
+    [/^ ?other 50%$/, 'other 50%'],
+  ] as const) {
+    const t = await ui.find({ type: 'Text', text: pattern })
+    expect(t?.text?.trim()).toBe(label)
+  }
+  await ui.unmount()
+})
+
 test('codex badge shows beside the meter while a job runs', async ($, on) => {
   on('command.register', () => ({ value: { command: 'usage-ring' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
