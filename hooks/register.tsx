@@ -11,7 +11,7 @@ const limits = atom({ plugin: 'usage-ring', key: 'limits' } as const, [], {
 
 // Codex（codex プラグイン）が作業中かどうか
 const codex = atom({ plugin: 'usage-ring', key: 'codex' } as const, [], {
-  shape: 'codex-1',
+  shape: 'codex-2',
 })
 const CODEX_POLL_MS = 5000
 const CODEX_COLOR = '#10a37f'
@@ -65,12 +65,17 @@ async function scanCodex($: EngineInterface): Promise<CodexJob[] | undefined> {
   } catch {
     return undefined
   }
-  return found.filter(j => alive.has(j.pid)).map(j => ({ id: j.id ?? String(j.pid), startedAt: j.startedAt }))
+  const now = await $.clock.now()
+  return found.filter(j => alive.has(j.pid)).map(j => ({
+    id: j.id ?? String(j.pid),
+    startedAt: j.startedAt,
+    elapsed: elapsed(j.startedAt, now),
+  }))
 }
 
 // 経過時間（分）が変わったときも書き直すので、表示の「〇分」が進む
 const keyOf = (list: readonly CodexJob[]) =>
-  list.map(j => `${j.id}|${j.startedAt ?? ''}|${elapsed(j.startedAt)}`).join(',')
+  JSON.stringify(list.map(j => [j.id, j.startedAt, j.elapsed]))
 
 async function refreshCodex($: EngineInterface) {
   const next = await scanCodex($)
@@ -80,11 +85,11 @@ async function refreshCodex($: EngineInterface) {
 }
 
 // 作業を始めてからの時間（「12分」「1h5m」）
-const elapsed = (iso?: string) => {
+const elapsed = (iso?: string, now = Date.now()) => {
   if (!iso) return ''
   const t = Date.parse(iso)
   if (Number.isNaN(t)) return ''
-  const min = Math.max(0, Math.floor((Date.now() - t) / 60000))
+  const min = Math.max(0, Math.floor((now - t) / 60000))
   return min < 60 ? `${min}分` : `${Math.floor(min / 60)}h${min % 60}m`
 }
 
@@ -255,7 +260,7 @@ export const register: Register = on => {
     if (list.length === 0 && jobs.length === 0) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const engine = await next(e)
-    const time = elapsed(jobs[0]?.startedAt)
+    const time = jobs[0]?.elapsed ?? elapsed(jobs[0]?.startedAt)
     // 行の幅に限りがあるので「◉3分」「◉×2」と最小限に（緑の◉＝Codex。残量の●○と同じ大きさの図形）
     const codexLabel = jobs.length > 1 ? `×${jobs.length}` : time
     return (

@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const base = {
   plugin: 'usage-ring',
@@ -81,7 +81,7 @@ test('SessionMode shows short limit names', async ($, on) => {
   await ui.unmount()
 })
 
-test('codex badge shows beside the meter while a job runs', async ($, on) => {
+test('codex badge advances while the same job runs', async ($, on) => {
   on('command.register', () => ({ value: { command: 'usage-ring' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.usage', () => ({
@@ -101,16 +101,21 @@ test('codex badge shows beside the meter while a job runs', async ($, on) => {
     },
   }))
   on('ui.status', () => ({ value: undefined }))
-  on('clock.every', () => ({ value: undefined }))
+  const now = Date.now()
+  const clock = mock.clock(on, { now })
+  const startedAt = new Date(now - 355_000).toISOString()
   on('fs.list', () => ({ value: [{ name: 'ws-1', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
   on('fs.read', () => ({
-    value: JSON.stringify({ jobs: [{ id: 'task-1', status: 'running', pid: 4242, startedAt: new Date().toISOString() }] }),
+    value: JSON.stringify({ jobs: [{ id: 'task-1', status: 'running', pid: 4242, startedAt }] }),
   }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-
-  const ui = await $.ui.mount({ plugin: 'usage-ring', component: 'SessionMode', surface: 'desktop', props: { modes: [] } } as any)
-  const t = await ui.find({ type: 'Text', text: /^0分$/ })
-  expect(t?.text).toBe('0分')
-  await ui.unmount()
+  const ui = await $.ui.mount({ ...base, component: 'SessionMode', props: { modes: [] } })
+  try {
+    expect((await ui.find({ type: 'Text', text: /^5分$/ }))?.text).toBe('5分')
+    await clock.advance(5000)
+    expect((await ui.find({ type: 'Text', text: /^6分$/ }))?.text).toBe('6分')
+  } finally {
+    await ui.unmount()
+  }
 })
