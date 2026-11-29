@@ -1,1 +1,1 @@
-{ "name": "usage-ring", "version": "0.3.0", "description": "画面の隅と入力欄の下に、利用上限の残り（5時間・週間）を円形アイコンで表示し、Codex の作業中も示す", "author": { "name": "yukinoxx" }, "license": "MIT", "types": "./types/index.d.ts" }
+{ "name": "usage-ring", "version": "0.3.1", "description": "画面の隅と入力欄の下に、利用上限の残り（5時間・週間）を円形アイコンで表示し、Codex の作業中も示す。枠を使い切ってクレジットで動いている間はそれを示す", "author": { "name": "yukinoxx" }, "license": "MIT", "types": "./types/index.d.ts" }

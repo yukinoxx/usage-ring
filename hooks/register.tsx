@@ -112,6 +112,14 @@ const SHORT_NAMES = new Map([
 const shortNameOf = (kind: string) => SHORT_NAMES.get(kind) ?? kind
 const leftOf = (l: Limit) => Math.min(100, Math.max(0, Math.round(100 - l.percentUsed)))
 
+// 枠を使い切ってクレジット（使用クレジット）で動いている枠
+// 残高はアプリから受け取れないので、「使用中」だけを示す
+const CREDIT_COLOR = '#8e4ec6'
+const CREDIT_KINDS = ['five_hour', 'seven_day']
+const isOnCredit = (l: Limit) => CREDIT_KINDS.includes(l.kind) && l.percentUsed >= 100
+const labelOf = (l: Limit) =>
+  isOnCredit(l) ? `${nameOf(l.kind)}・クレジット使用中` : `${nameOf(l.kind)}・残り${leftOf(l)}%`
+
 const colorOf = (left: number) =>
   left <= 10 ? '#e5484d' : left <= 30 ? '#f5a524' : '#4f8cff'
 
@@ -131,12 +139,13 @@ const glyphOf = (left: number) =>
   left >= 88 ? '●' : left >= 63 ? '◕' : left >= 38 ? '◑' : left >= 13 ? '◔' : '○'
 
 // 円形アイコン（残りの割合だけ色の弧を描く）
-const ring = (left: number | null, size: number) => {
+// credit のときは紫の円を一周描き、中に「ｸﾚ」
+const ring = (left: number | null, size: number, credit = false) => {
   const r = 15
   const c = 2 * Math.PI * r
-  const arc = left === null ? 0 : (c * left) / 100
-  const color = left === null ? '#888888' : colorOf(left)
-  const label = left === null ? '–' : String(left)
+  const arc = credit ? c : left === null ? 0 : (c * left) / 100
+  const color = credit ? CREDIT_COLOR : left === null ? '#888888' : colorOf(left)
+  const label = credit ? 'ｸﾚ' : left === null ? '–' : String(left)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 40 40">
 <circle cx="20" cy="20" r="${r}" fill="none" stroke="#8888884d" stroke-width="4"/>
 <circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round"
@@ -161,9 +170,19 @@ const sorted = (list: readonly Limit[]) =>
     const ib = ORDER.indexOf(b.kind)
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
   })
+// 入力欄の下の行：5h・週の両方がクレジットなら「ｸﾚ使用中」は1つだけ出す
+const shown = (list: readonly Limit[]) => {
+  let seen = false
+  return sorted(list).filter(l => {
+    if (!isOnCredit(l)) return true
+    if (seen) return false
+    seen = true
+    return true
+  })
+}
 const allText = (list: readonly Limit[]) =>
   list.length
-    ? sorted(list).map(l => `${nameOf(l.kind)}・残り${leftOf(l)}%`).join(' ／ ')
+    ? sorted(list).map(labelOf).join(' ／ ')
     : '使用量：未取得'
 
 export const register: Register = on => {
@@ -213,11 +232,9 @@ export const register: Register = on => {
           {sorted(list).map(l => (
             <Box flexDirection="row" alignItems="center" gap={1}>
               {Svg ? (
-                <Svg source={ring(leftOf(l), 32)} alt={`${nameOf(l.kind)} 残り${leftOf(l)}%`} width={32} height={32} />
+                <Svg source={ring(leftOf(l), 32, isOnCredit(l))} alt={labelOf(l)} width={32} height={32} />
               ) : null}
-              <Text bold>
-                {nameOf(l.kind)}・残り{leftOf(l)}%
-              </Text>
+              <Text bold>{labelOf(l)}</Text>
             </Box>
           ))}
         </Box>
@@ -239,11 +256,9 @@ export const register: Register = on => {
           const left = leftOf(l)
           return (
             <Box flexDirection="row" alignItems="center" gap={1}>
-              {Svg ? <Svg source={ring(left, 40)} alt={`${nameOf(l.kind)} 残り${left}%`} width={40} height={40} /> : null}
+              {Svg ? <Svg source={ring(left, 40, isOnCredit(l))} alt={labelOf(l)} width={40} height={40} /> : null}
               <Box flexDirection="column">
-                <Text bold>
-                  {nameOf(l.kind)}・残り{left}%
-                </Text>
+                <Text bold>{labelOf(l)}</Text>
                 <Text dimColor>{resetText(l.resetsAt) || `使用 ${l.percentUsed}%`}</Text>
               </Box>
             </Box>
@@ -267,8 +282,19 @@ export const register: Register = on => {
     const codexLabel = jobs.length > 1 ? `×${jobs.length}` : time
     return (
       <Box flexDirection="row" alignItems="center" gap={1}>
-        {sorted(list).map((l, i) => {
+        {shown(list).map((l, i) => {
           const left = leftOf(l)
+          if (isOnCredit(l)) {
+            return (
+              <Box flexDirection="row" alignItems="center">
+                {i > 0 ? <Text>{'  '}</Text> : null}
+                <Text color={CREDIT_COLOR} size="title">
+                  ◆
+                </Text>
+                <Text dimColor> ｸﾚ使用中</Text>
+              </Box>
+            )
+          }
           return (
             <Box flexDirection="row" alignItems="center">
               {i > 0 ? <Text>{'  '}</Text> : null}
