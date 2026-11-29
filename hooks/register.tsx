@@ -16,7 +16,7 @@ const codex = atom({ plugin: 'usage-ring', key: 'codex' } as const, [], {
 const CODEX_POLL_MS = 5000
 const CODEX_COLOR = '#10a37f'
 
-type RawJob = { id?: string; status?: string; pid?: number; startedAt?: string }
+type RawJob = { id?: string; sessionId?: string; status?: string; pid?: number; startedAt?: string }
 
 // Codex プラグインが作業の記録（state.json）を置く場所
 let codexRoot: string | undefined
@@ -28,12 +28,14 @@ async function codexStateRoot($: EngineInterface) {
   return codexRoot
 }
 
-// 記録上「作業中」で、しかも実際にその処理が動いている Codex だけを数える
+// このチャットで開始され、記録上「作業中」で実際に動いている Codex だけを数える
 // 記録の読み取りに失敗したとき（Codex が書き込み中など）は undefined を返し、前の表示を保つ
 async function scanCodex($: EngineInterface): Promise<CodexJob[] | undefined> {
   let root: string
+  let sessionId: string
   let dirs
   try {
+    sessionId = await $.session.id()
     root = await codexStateRoot($)
     dirs = await $.fs.list(root)
   } catch {
@@ -45,7 +47,7 @@ async function scanCodex($: EngineInterface): Promise<CodexJob[] | undefined> {
     try {
       const jobs: RawJob[] = JSON.parse(await $.fs.read(`${root}/${d.name}/state.json`)).jobs ?? []
       for (const j of jobs) {
-        if ((j.status === 'running' || j.status === 'queued') && typeof j.pid === 'number') {
+        if (j.sessionId === sessionId && (j.status === 'running' || j.status === 'queued') && typeof j.pid === 'number') {
           found.push(j as RawJob & { pid: number })
         }
       }
