@@ -129,8 +129,9 @@ for (const [name, sessionIds] of [
     on('process.run', (_, e: any) => ({
       value: {
         exitCode: 0,
-        stdout: e.argv[0] === 'printenv' ? '/home/test\n' : e.argv[4].split(',')
-          .map((pid: string) => `  ${pid} node /x/codex-companion.mjs task-worker\n`).join(''),
+        stdout: e.argv[0] === 'printenv' ? '/home/test\n' : e.argv[0] === 'powershell'
+          ? [...e.argv[4].matchAll(/ProcessId=(\d+)/g)].map((match: RegExpMatchArray) => `${match[1]} node /x/codex-companion.mjs task-worker\r\n`).join('')
+          : e.argv[4].split(',').map((pid: string) => `  ${pid} node /x/codex-companion.mjs task-worker\n`).join(''),
         stderr: '',
         isStdoutTruncated: false,
         isStderrTruncated: false,
@@ -171,7 +172,90 @@ for (const [name, sessionIds] of [
   })
 }
 
-test('weekly window on credits shows ｸﾚ使用中 in its place', async ($, on) => {
+const windowsCodexCommandLine = '"C:\\Program Files\\nodejs\\node.exe" C:\\Users\\x\\.claude\\plugins\\cache\\openai-codex\\codex\\1.0.6\\scripts\\codex-companion.mjs task-worker'
+const windowsSession = 'windows-session'
+const windowsSession2 = 'windows-session-2'
+
+
+test('Windows Codex badge advances while the same job runs', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'usage-ring' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, apiUsage: null }, rateLimits: [{ kind: 'five_hour', percentUsed: 10 }] } }))
+  on('process.run', (_, e: any) => {
+    return ({
+    value: {
+      exitCode: e.argv[0] === 'ps' ? 1 : 0,
+      stdout: e.argv[0] === 'printenv' ? '/home/test\n' : e.argv[0] === 'powershell' ? `4242 ${windowsCodexCommandLine}\r\n` : '',
+      // Windows の ps（Git 付属）は -o を受け付けずエラー文を返す
+      stderr: e.argv[0] === 'ps' ? 'ps: unknown option -- o\n' : '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  })
+  })
+  on('ui.status', () => ({ value: undefined }))
+  const now = Date.now()
+  const clock = mock.clock(on, { now })
+  const startedAt = new Date(now - 355_000).toISOString()
+  on('fs.list', () => ({ value: [{ name: 'ws-1', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
+  on('session.id', () => ({ value: windowsSession }))
+  on('fs.read', () => ({ value: JSON.stringify({ jobs: [{ id: 'task-0', sessionId: windowsSession, status: 'running', pid: 4242, startedAt }] }) }))
+  engine(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...base, component: 'SessionMode', props: { modes: [] } })
+  try {
+    expect((await ui.find({ type: 'Text', text: /^◉/ }))?.text).toBe('◉')
+    expect((await ui.find({ type: 'Text', text: /^5分/ }))?.text).toBe('5分')
+    await clock.advance(5000)
+    expect((await ui.find({ type: 'Text', text: /^6分/ }))?.text).toBe('6分')
+  } finally {
+    await ui.unmount()
+  }
+})
+
+test('Windows Codex badge is hidden for an unrelated process', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'usage-ring' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, apiUsage: null }, rateLimits: [{ kind: 'five_hour', percentUsed: 10 }] } }))
+  on('process.run', (_, e: any) => {
+    return ({
+    value: {
+      exitCode: e.argv[0] === 'ps' ? 1 : 0,
+      stdout: e.argv[0] === 'printenv' ? '/home/test\n' : e.argv[0] === 'powershell' ? '4242 C:\\Windows\\System32\\notepad.exe\r\n' : '',
+      // Windows の ps（Git 付属）は -o を受け付けずエラー文を返す
+      stderr: e.argv[0] === 'ps' ? 'ps: unknown option -- o\n' : '',
+      isStdoutTruncated: false,
+      isStderrTruncated: false,
+    },
+  })
+  })
+  on('ui.status', () => ({ value: undefined }))
+  on('fs.list', () => ({ value: [{ name: 'ws-1', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] }))
+  on('session.id', () => ({ value: windowsSession2 }))
+  on('fs.read', () => ({ value: JSON.stringify({ jobs: [{ id: 'task-0', sessionId: windowsSession2, status: 'running', pid: 4242 }] }) }))
+  engine(on)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...base, component: 'SessionMode', props: { modes: [] } })
+  expect(await ui.find({ type: 'Text', text: /^◉/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with credits off an exhausted window stays at 0%', async ($, on) => {
+  await startWith($, on, [
+    { kind: 'five_hour', percentUsed: 100 },
+    { kind: 'seven_day', percentUsed: 40 },
+  ])
+  const ui = await $.ui.mount({ ...base, component: 'SessionMode', props: { modes: [] } } as any)
+  expect((await ui.find({ type: 'Text', text: /5h 0%/ }))?.text?.trim()).toBe('5h 0%')
+  expect(await ui.find({ type: 'Text', text: /ｸﾚ/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+const creditsOn = { options: { useCredits: true } }
+
+test('weekly window on credits shows ｸﾚ使用中 in its place', creditsOn, async ($, on) => {
   await startWith($, on, [
     { kind: 'seven_day', percentUsed: 100 },
     { kind: 'five_hour', percentUsed: 43 },
@@ -184,7 +268,7 @@ test('weekly window on credits shows ｸﾚ使用中 in its place', async ($, on
   await ui.unmount()
 })
 
-test('both windows on credits show ｸﾚ使用中 once', async ($, on) => {
+test('both windows on credits show ｸﾚ使用中 once', creditsOn, async ($, on) => {
   await startWith($, on, [
     { kind: 'five_hour', percentUsed: 100 },
     { kind: 'seven_day', percentUsed: 100 },
@@ -195,7 +279,7 @@ test('both windows on credits show ｸﾚ使用中 once', async ($, on) => {
   await ui.unmount()
 })
 
-test('pane shows クレジット使用中 for an exhausted window', async ($, on) => {
+test('pane shows クレジット使用中 for an exhausted window', creditsOn, async ($, on) => {
   await startWith($, on, [
     { kind: 'seven_day', percentUsed: 100, resetsAt: '2026-12-03T00:00:00Z' },
     { kind: 'five_hour', percentUsed: 43 },

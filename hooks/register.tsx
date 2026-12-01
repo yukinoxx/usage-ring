@@ -15,6 +15,8 @@ const codex = atom({ plugin: 'usage-ring', key: 'codex' } as const, [], {
 })
 const CODEX_POLL_MS = 5000
 const CODEX_COLOR = '#10a37f'
+// ps が -o に対応していない（Windows の Git 付属の ps など）と分かったら、以後は PowerShell で調べる
+let psUnusable = false
 
 type RawJob = { id?: string; sessionId?: string; status?: string; pid?: number; startedAt?: string }
 
@@ -22,8 +24,20 @@ type RawJob = { id?: string; sessionId?: string; status?: string; pid?: number; 
 let codexRoot: string | undefined
 async function codexStateRoot($: EngineInterface) {
   if (codexRoot === undefined) {
-    const r = await $.process.run(['printenv', 'HOME'])
-    codexRoot = `${r.stdout.trim()}/.claude/plugins/data/codex-openai-codex/state`
+    // 会話記録（〜/.claude/projects/<フォルダ>/<id>.jsonl）の場所から .claude フォルダを割り出す
+    // Windows のアプリからは printenv が見つからないため、こちらを先に使う
+    let claudeDir: string | undefined
+    try {
+      const t = (await $.session.info()).transcriptPath.replace(/\\/g, '/')
+      claudeDir = t.match(/^(.*)\/projects\/[^/]+\/[^/]+$/)?.[1]
+    } catch {
+      claudeDir = undefined
+    }
+    if (claudeDir === undefined) {
+      const r = await $.process.run(['printenv', 'HOME'])
+      claudeDir = `${r.stdout.trim()}/.claude`
+    }
+    codexRoot = `${claudeDir}/plugins/data/codex-openai-codex/state`
   }
   return codexRoot
 }
@@ -59,10 +73,34 @@ async function scanCodex($: EngineInterface): Promise<CodexJob[] | undefined> {
   if (found.length === 0) return []
   const alive = new Set<number>()
   try {
-    const r = await $.process.run(['ps', '-o', 'pid=,command=', '-p', found.map(j => j.pid).join(',')])
-    for (const line of r.stdout.split('\n')) {
-      const m = line.trim().match(/^(\d+)\s+(.*)$/)
-      if (m && m[1] && m[2]?.includes('codex')) alive.add(Number(m[1]))
+    if (!psUnusable) {
+      let r: { exitCode: number; stdout: string; stderr: string } | undefined
+      try {
+        r = await $.process.run(['ps', '-o', 'pid=,command=', '-p', found.map(j => j.pid).join(',')])
+      } catch {
+        r = undefined
+      }
+      // Mac の ps は該当なしでも終了コード1を返すが、エラー文は出さない。エラー文があるときだけ使えないとみなす
+      if (r === undefined || (r.exitCode !== 0 && r.stderr.trim() !== '')) {
+        psUnusable = true
+      } else {
+        for (const line of r.stdout.split('\n')) {
+          const m = line.trim().match(/^(\d+)\s+(.*)$/)
+          if (m && m[1] && m[2]?.includes('codex')) alive.add(Number(m[1]))
+        }
+      }
+    }
+    if (psUnusable) {
+      // Windows では Codex のプロセス名は node なので、コマンドライン全体に codex が含まれるかで見る
+      const filter = found.map(j => `ProcessId=${j.pid}`).join(' OR ')
+      const command = `Get-CimInstance Win32_Process -Filter '${filter}' | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`
+      const r = await $.process.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', command])
+      // PowerShell が失敗したときは「止まった」と決めつけず、前の表示を保つ
+      if (r.exitCode !== 0) return undefined
+      for (const line of r.stdout.split('\n')) {
+        const m = line.replace(/\r/g, '').match(/^(\d+)\s+(.*)$/)
+        if (m && m[1] && m[2]?.toLowerCase().includes('codex')) alive.add(Number(m[1]))
+      }
     }
   } catch {
     return undefined
@@ -116,7 +154,9 @@ const leftOf = (l: Limit) => Math.min(100, Math.max(0, Math.round(100 - l.percen
 // 残高はアプリから受け取れないので、「使用中」だけを示す
 const CREDIT_COLOR = '#8e4ec6'
 const CREDIT_KINDS = ['five_hour', 'seven_day']
-const isOnCredit = (l: Limit) => CREDIT_KINDS.includes(l.kind) && l.percentUsed >= 100
+// 使用クレジットがオフなら、上限に達すると止まるだけなので「5h 0%」のまま示す（設定の useCredits）
+let creditsOn = false
+const isOnCredit = (l: Limit) => creditsOn && CREDIT_KINDS.includes(l.kind) && l.percentUsed >= 100
 const labelOf = (l: Limit) =>
   isOnCredit(l) ? `${nameOf(l.kind)}・クレジット使用中` : `${nameOf(l.kind)}・残り${leftOf(l)}%`
 
@@ -185,7 +225,8 @@ const allText = (list: readonly Limit[]) =>
     ? sorted(list).map(labelOf).join(' ／ ')
     : '使用量：未取得'
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  creditsOn = options.useCredits === true
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'usage-ring',
@@ -288,7 +329,7 @@ export const register: Register = on => {
             return (
               <Box flexDirection="row" alignItems="center">
                 {i > 0 ? <Text>{'  '}</Text> : null}
-                <Text color={CREDIT_COLOR} size="title">
+                <Text color={CREDIT_COLOR} bold>
                   ◆
                 </Text>
                 <Text dimColor> ｸﾚ使用中</Text>
@@ -298,7 +339,7 @@ export const register: Register = on => {
           return (
             <Box flexDirection="row" alignItems="center">
               {i > 0 ? <Text>{'  '}</Text> : null}
-              <Text color={colorOf(left)} size="title">
+              <Text color={colorOf(left)} bold>
                 {glyphOf(left)}
               </Text>
               <Text dimColor>
@@ -310,7 +351,7 @@ export const register: Register = on => {
         })}
         {jobs.length > 0 ? (
           <Box flexDirection="row" alignItems="center">
-            <Text color={CODEX_COLOR} size="title">
+            <Text color={CODEX_COLOR} bold>
               ◉
             </Text>
             {codexLabel ? <Text dimColor>{codexLabel}</Text> : null}
