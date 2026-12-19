@@ -2,6 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { CodexJob, Limit } from '../types'
+import { md, QUOTA_POLL_MS, quotaLine, readAgyQuota, readCodexQuota } from './quota'
+import type { AgyQuota, CodexQuota } from './quota'
 
 const PANE = 'usage-ring'
 const TITLE = '使用量'
@@ -14,6 +16,12 @@ const codex = atom({ plugin: 'usage-ring', key: 'codex' } as const, [], {
   shape: 'codex-2',
 })
 const CODEX_POLL_MS = 5000
+
+// Codex・agy の残り枠（行に出す短い文字）
+const quota = atom({ plugin: 'usage-ring', key: 'quota' } as const, null)
+let codexQuota: CodexQuota = null
+let agyQuota: AgyQuota = null
+let quotaBusy = false
 const CODEX_COLOR = '#10a37f'
 // ps が -o に対応していない（Windows の Git 付属の ps など）と分かったら、以後は PowerShell で調べる
 let psUnusable = false
@@ -40,6 +48,40 @@ async function codexStateRoot($: EngineInterface) {
     codexRoot = `${claudeDir}/plugins/data/codex-openai-codex/state`
   }
   return codexRoot
+}
+
+// ホームフォルダ（〜/.claude の1つ上）
+async function homeDir($: EngineInterface) {
+  return (await codexStateRoot($)).replace(/\/\.claude\/plugins\/data\/codex-openai-codex\/state$/, '')
+}
+
+// Codex・agy の残り枠を取り直す（失敗した方は前の値のまま）
+async function refreshQuota($: EngineInterface) {
+  if (quotaBusy) return
+  quotaBusy = true
+  try {
+    const home = await homeDir($)
+    try {
+      codexQuota = await readCodexQuota($, home)
+    } catch {
+      // 前の値のまま
+    }
+    try {
+      agyQuota = await readAgyQuota($, home)
+    } catch {
+      // 前の値のまま
+    }
+  } finally {
+    quotaBusy = false
+  }
+  await redrawQuota($)
+}
+
+// 枠が戻る時刻を過ぎたら 100% に変えるため、表示だけ見直す
+async function redrawQuota($: EngineInterface) {
+  const next = quotaLine(codexQuota, agyQuota, await $.clock.now())
+  const prev = await read($, quota)
+  if ((prev?.text ?? null) !== (next?.text ?? null)) await update($, quota, () => next)
 }
 
 // このチャットで開始され、記録上「作業中」で実際に動いている Codex だけを数える
@@ -241,6 +283,13 @@ export const register: Register = (on, options) => {
     }
     await refreshCodex($)
     $.clock.every(CODEX_POLL_MS, () => refreshCodex($))
+    await $.command.register({
+      name: 'quota',
+      description: 'Codex と agy の残り枠を今すぐ取り直して表示する',
+    })
+    void refreshQuota($).catch(() => {})
+    $.clock.every(QUOTA_POLL_MS, () => refreshQuota($).catch(() => {}))
+    $.clock.every(60 * 1000, () => redrawQuota($).catch(() => {}))
     void $.ui.open({ id: PANE, title: TITLE, placement: 'widget' })
     return ran
   })
@@ -256,6 +305,17 @@ export const register: Register = (on, options) => {
       text: r.isPlaced
         ? '使用量の表示を開きました（右側のパネル）。'
         : `表示できませんでした: ${r.reason}`,
+    }
+  })
+
+  on('command.run', { command: 'quota' }, async $ => {
+    await refreshQuota($)
+    const q = await read($, quota)
+    const seen = codexQuota === null ? '' : `（Codex の値は ${md(codexQuota.seenAt)} 時点の記録）`
+    return {
+      text: q === null
+        ? 'Codex・agy の残り枠は取れませんでした。'
+        : `${q.text}\n（Codex は 5時間の残り/週間の残り、agy は週間の残り）${seen}`,
     }
   })
 
@@ -315,7 +375,8 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     const list = await read($, limits)
     const jobs = await read($, codex)
-    if (list.length === 0 && jobs.length === 0) return next(e)
+    const q = await read($, quota)
+    if (list.length === 0 && jobs.length === 0 && q === null) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const engine = await next(e)
     const time = jobs[0]?.elapsed ?? elapsed(jobs[0]?.startedAt)
@@ -323,6 +384,7 @@ export const register: Register = (on, options) => {
     const codexLabel = jobs.length > 1 ? `×${jobs.length}` : time
     return (
       <Box flexDirection="row" alignItems="center" gap={1}>
+        {q !== null ? <Text dimColor>{`${q.text}  `}</Text> : null}
         {shown(list).map((l, i) => {
           const left = leftOf(l)
           if (isOnCredit(l)) {
