@@ -2,7 +2,7 @@
 // 入力欄の下の行は1つのメーターしか描けないので、usage-ring の行に一緒に出す。
 import type { EngineInterface } from 'claude-code'
 
-import type { QuotaLine } from '../types'
+import type { QuotaLine, QuotaRow } from '../types'
 
 type Dollar = EngineInterface
 type Win = { left: number; resetsAt: number | null } // left は残り％、resetsAt はミリ秒
@@ -42,10 +42,38 @@ function pct(w: Win | null): string {
  * 片方しか無ければ片方だけ。どちらも無ければ null（何も出さない）。
  */
 export function quotaLine(c: CodexQuota, a: AgyQuota, now: number): QuotaLine | null {
+  const five = c === null ? null : current(c.five, now)
+  const week = c === null ? null : current(c.week, now)
+  const ag = current(a, now)
+  const parts: string[] = []
+  const rows: QuotaRow[] = []
+  if (c !== null) {
+    // 行は幅が狭いので「Codex 93/39%」と短く（左が5時間、右が週間）
+    parts.push(`Codex ${num(five)}/${num(week)}%`)
+    rows.push({ name: 'Codex 5時間', left: five?.left ?? null, note: back(five) })
+    rows.push({ name: 'Codex 週間', left: week?.left ?? null, note: back(week) })
+  }
+  if (a !== null) {
+    parts.push(`agy ${num(ag)}%`)
+    rows.push({ name: 'agy 週間', left: ag?.left ?? null, note: back(ag) })
+  }
+  return parts.length ? { text: parts.join(' '), long: parts.length ? full(c, a, now) : '', rows } : null
+}
+
+function num(w: Win | null): string {
+  return w === null ? '？' : `${Math.round(w.left)}`
+}
+
+function back(w: Win | null): string {
+  return w !== null && w.resetsAt !== null ? `${md(w.resetsAt)} リセット` : ''
+}
+
+/** /quota の返事用の長い形 */
+function full(c: CodexQuota, a: AgyQuota, now: number): string {
   const parts: string[] = []
   if (c !== null) parts.push(`Codex ${pct(current(c.five, now))}/${pct(current(c.week, now))}`)
   if (a !== null) parts.push(`agy ${pct(current(a, now))}`)
-  return parts.length ? { text: parts.join(' ｜ ') } : null
+  return parts.join(' ｜ ')
 }
 
 let isWin = false

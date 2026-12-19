@@ -81,7 +81,8 @@ async function refreshQuota($: EngineInterface) {
 async function redrawQuota($: EngineInterface) {
   const next = quotaLine(codexQuota, agyQuota, await $.clock.now())
   const prev = await read($, quota)
-  if ((prev?.text ?? null) !== (next?.text ?? null)) await update($, quota, () => next)
+  if ((prev?.long ?? null) !== (next?.long ?? null) || (prev?.rows.length ?? -1) !== (next?.rows.length ?? -1))
+    await update($, quota, () => next)
 }
 
 // このチャットで開始され、記録上「作業中」で実際に動いている Codex だけを数える
@@ -315,7 +316,7 @@ export const register: Register = (on, options) => {
     return {
       text: q === null
         ? 'Codex・agy の残り枠は取れませんでした。'
-        : `${q.text}\n（Codex は 5時間の残り/週間の残り、agy は週間の残り）${seen}`,
+        : `${q.long}\n（Codex は 5時間の残り/週間の残り、agy は週間の残り）${seen}`,
     }
   })
 
@@ -342,7 +343,8 @@ export const register: Register = (on, options) => {
       )
     }
 
-    // 広げたときの詳細
+    // 広げたときの詳細（Claude の枠の下に Codex・agy の枠も並べる）
+    const q = await read($, quota)
     if (list.length === 0) {
       return (
         <Box flexDirection="column">
@@ -365,6 +367,15 @@ export const register: Register = (on, options) => {
             </Box>
           )
         })}
+        {(q?.rows ?? []).map(r => (
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            {Svg ? <Svg source={ring(r.left === null ? null : Math.round(r.left), 40)} alt={r.name} width={40} height={40} /> : null}
+            <Box flexDirection="column">
+              <Text bold>{`${r.name}・残り${r.left === null ? '？' : `${Math.round(r.left)}%`}`}</Text>
+              {r.note ? <Text dimColor>{r.note}</Text> : null}
+            </Box>
+          </Box>
+        ))}
       </Box>
     )
   })
@@ -384,7 +395,6 @@ export const register: Register = (on, options) => {
     const codexLabel = jobs.length > 1 ? `×${jobs.length}` : time
     return (
       <Box flexDirection="row" alignItems="center" gap={1}>
-        {q !== null ? <Text dimColor>{`${q.text}  `}</Text> : null}
         {shown(list).map((l, i) => {
           const left = leftOf(l)
           if (isOnCredit(l)) {
@@ -419,6 +429,7 @@ export const register: Register = (on, options) => {
             {codexLabel ? <Text dimColor>{codexLabel}</Text> : null}
           </Box>
         ) : null}
+        {q !== null ? <Text dimColor>{` ${q.text}`}</Text> : null}
         {engine}
       </Box>
     )

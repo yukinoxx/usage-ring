@@ -1,6 +1,7 @@
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type CodexJob = { id: string; startedAt?: string; elapsed: string }
-export type QuotaLine = { text: string }
+export type QuotaRow = { name: string; left: number | null; note: string }
+export type QuotaLine = { text: string; long: string; rows: QuotaRow[] }
 
 declare module 'claude-code' {
   interface PluginState {
