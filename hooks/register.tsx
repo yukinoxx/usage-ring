@@ -82,8 +82,8 @@ async function refreshQuota($: EngineInterface) {
 async function redrawQuota($: EngineInterface) {
   const next = quotaLine(codexQuota, agyQuota, await $.clock.now())
   const prev = await read($, quota)
-  if ((prev?.long ?? null) !== (next?.long ?? null) || (prev?.rows.length ?? -1) !== (next?.rows.length ?? -1))
-    await update($, quota, () => next)
+  // 前の版が残した形の違う値もあるので、全体を比べて違えば入れ替える
+  if (JSON.stringify(prev) !== JSON.stringify(next)) await update($, quota, () => next)
 }
 
 // このチャットで開始され、記録上「作業中」で実際に動いている Codex だけを数える
@@ -368,7 +368,7 @@ export const register: Register = (on, options) => {
             </Box>
           )
         })}
-        {(q?.rows ?? []).map(r => (
+        {(q?.rows ?? []).filter(r => r && typeof r.name === 'string').map(r => (
           <Box flexDirection="row" alignItems="center" gap={1}>
             {Svg ? <Svg source={ring(r.left === null ? null : Math.round(r.left), 40)} alt={r.name} width={40} height={40} /> : null}
             <Box flexDirection="column">
@@ -432,7 +432,7 @@ export const register: Register = (on, options) => {
         ) : null}
         {/* 行は幅が狭い（Codex の文字まで入らない）ので、色つきの円記号と数字だけにする。
             緑＝Codex（5時間/週間の残り）、青＝agy（週間の残り）。名前と詳しい値は右のパネル */}
-        {q?.short.codex ? (
+        {q?.short?.codex ? (
           <Box flexDirection="row" alignItems="center">
             <Text color={CODEX_COLOR} bold>
               {glyphOf(q.short.codex.five ?? 0)}
@@ -440,7 +440,7 @@ export const register: Register = (on, options) => {
             <Text dimColor>{`${q.short.codex.five ?? '？'}/${q.short.codex.week ?? '？'}`}</Text>
           </Box>
         ) : null}
-        {q !== null && q.short.agy !== null ? (
+        {q?.short && typeof q.short.agy === 'number' ? (
           <Box flexDirection="row" alignItems="center">
             <Text color={AGY_COLOR} bold>
               {glyphOf(q.short.agy)}
