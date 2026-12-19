@@ -13,6 +13,7 @@ test('Codex と agy の残りを短く並べ、0%は戻る日時を添える', a
   expect(q?.text).toBe('Codex 93/39% agy 0%')
   expect(q?.long).toBe('Codex 93%/39% ｜ agy 0%→22日9:24')
   expect(q?.rows.map(r => r.name)).toEqual(['Codex 5時間', 'Codex 週間', 'agy 週間'])
+  expect(q?.short).toEqual({ codex: { five: 93, week: 39 }, agy: 0 })
   expect(q?.rows[2]?.note).toBe('12/22 9:24 リセット')
 })
 

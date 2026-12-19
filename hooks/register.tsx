@@ -23,6 +23,7 @@ let codexQuota: CodexQuota = null
 let agyQuota: AgyQuota = null
 let quotaBusy = false
 const CODEX_COLOR = '#10a37f'
+const AGY_COLOR = '#4285f4' // agy（Google Antigravity CLI）
 // ps が -o に対応していない（Windows の Git 付属の ps など）と分かったら、以後は PowerShell で調べる
 let psUnusable = false
 
@@ -429,7 +430,24 @@ export const register: Register = (on, options) => {
             {codexLabel ? <Text dimColor>{codexLabel}</Text> : null}
           </Box>
         ) : null}
-        {q !== null ? <Text dimColor>{` ${q.text}`}</Text> : null}
+        {/* 行は幅が狭い（Codex の文字まで入らない）ので、色つきの円記号と数字だけにする。
+            緑＝Codex（5時間/週間の残り）、青＝agy（週間の残り）。名前と詳しい値は右のパネル */}
+        {q?.short.codex ? (
+          <Box flexDirection="row" alignItems="center">
+            <Text color={CODEX_COLOR} bold>
+              {glyphOf(q.short.codex.five ?? 0)}
+            </Text>
+            <Text dimColor>{`${q.short.codex.five ?? '？'}/${q.short.codex.week ?? '？'}`}</Text>
+          </Box>
+        ) : null}
+        {q !== null && q.short.agy !== null ? (
+          <Box flexDirection="row" alignItems="center">
+            <Text color={AGY_COLOR} bold>
+              {glyphOf(q.short.agy)}
+            </Text>
+            <Text dimColor>{`${q.short.agy}`}</Text>
+          </Box>
+        ) : null}
         {engine}
       </Box>
     )

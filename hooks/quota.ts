@@ -57,7 +57,12 @@ export function quotaLine(c: CodexQuota, a: AgyQuota, now: number): QuotaLine | 
     parts.push(`agy ${num(ag)}%`)
     rows.push({ name: 'agy 週間', left: ag?.left ?? null, note: back(ag) })
   }
-  return parts.length ? { text: parts.join(' '), long: parts.length ? full(c, a, now) : '', rows } : null
+  const round = (w: Win | null) => (w === null ? null : Math.round(w.left))
+  const short = {
+    codex: c === null ? null : { five: round(five), week: round(week) },
+    agy: a === null ? null : round(ag),
+  }
+  return parts.length ? { text: parts.join(' '), long: full(c, a, now), rows, short } : null
 }
 
 function num(w: Win | null): string {
