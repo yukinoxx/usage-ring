@@ -219,8 +219,9 @@ const resetText = (iso?: string) => {
 }
 
 // 残りの割合を円の記号で（多いほど塗りつぶし）
-const glyphOf = (left: number) =>
-  left >= 88 ? '●' : left >= 63 ? '◕' : left >= 38 ? '◑' : left >= 13 ? '◔' : '○'
+// ◕◑◔ は文字の種類によって ● より小さく描かれ、円の大きさがそろわない。
+// 残りの量は色と数字で分かるので、行ではいつも同じ大きさの ● にする
+const glyphOf = (_left: number) => '●'
 
 // 円形アイコン（残りの割合だけ色の弧を描く）
 // credit のときは紫の円を一周描き、中に「ｸﾚ」
@@ -440,7 +441,8 @@ export const register: Register = (on, options) => {
             <Text dimColor>{`${q.short.codex.five ?? '？'}/${q.short.codex.week ?? '？'}`}</Text>
           </Box>
         ) : null}
-        {q?.short && typeof q.short.agy === 'number' ? (
+        {/* agy は行の幅に入りきらないので、枠が残っている（0%でない）ときだけ出す。0%の間は右のパネルだけ */}
+        {q?.short && typeof q.short.agy === 'number' && q.short.agy > 0 ? (
           <Box flexDirection="row" alignItems="center">
             <Text color={AGY_COLOR} bold>
               {glyphOf(q.short.agy)}
