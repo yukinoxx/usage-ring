@@ -396,8 +396,9 @@ export const register: Register = (on, options) => {
     if (list.length === 0 && jobs.length === 0 && q === null) return next(e)
     const els = $.ui.resolve(e)
     const { Box, Text } = els
-    // 右のパネルと同じ円グラフ（Svg）が使えるならそれを、使えなければ文字の円記号で表す（12/20 佐藤さん「パネルの円を使えないの？」）
-    const Svg = 'Svg' in els ? els.Svg : undefined
+    // 12/20 パネルと同じ円グラフ（Svg）を試したが、この行では Svg があっても何も描かれなかった（0.4.7）。
+    // 文字の円記号に戻す。行で絵が描けるようになったら、Svg を els から取れば円グラフになる
+    const Svg = undefined as undefined | ((p: { source: string; alt: string; width: number; height: number }) => unknown)
     const mark = (left: number, color: string, alt: string) =>
       Svg ? (
         <Svg source={ring(left, 16, false, { color, bare: true })} alt={alt} width={16} height={16} />
