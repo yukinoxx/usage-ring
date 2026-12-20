@@ -223,11 +223,10 @@ const resetText = (iso?: string) => {
 // 残りの量は色と数字で分かるので、行ではいつも同じ大きさの ● にする
 // 残りに応じて満ち欠けする円（12/20 佐藤さん「満ち欠けの記号に戻す」。0.4.4 で大きさをそろえるため●だけにしたのを戻した）
 // ◕◔ は日本語フォント（ヒラギノ）に無く、Menlo の小さい字（約7.8）で描かれるため使わない（12/20 佐藤さん「5hの円が小さい」）。
-// そこで ◕◔ だけ文字の大きさ（size）を一段上げて、ほかの円とそろえる（12/20 佐藤さん「◕◔だけ文字サイズを変えられないの」）
+// ◕◔ だけ文字の大きさ（size を heading・title）を上げる案は、この行では効かなかった（12/20 0.4.10〜0.4.11 で確認）。
+// 絵（Svg）もこの行では描かれない。ほかに手がないので、満ち欠けの5段階を小さいまま使う（12/20 佐藤さん了承）
 const glyphOf = (left: number) =>
   left >= 88 ? '●' : left >= 63 ? '◕' : left >= 38 ? '◑' : left >= 13 ? '◔' : '○'
-// ◕◔ は小さく描かれるので一段大きく。ほかは行のまま
-const glyphSize = (g: string) => (g === '◕' || g === '◔' ? ('title' as const) : undefined)
 
 // 円形アイコン（残りの割合だけ色の弧を描く）
 // credit のときは紫の円を一周描き、中に「ｸﾚ」
@@ -406,7 +405,7 @@ export const register: Register = (on, options) => {
       Svg ? (
         <Svg source={ring(left, 16, false, { color, bare: true })} alt={alt} width={16} height={16} />
       ) : (
-        <Text color={color} bold size={glyphSize(glyphOf(left))}>
+        <Text color={color} bold>
           {glyphOf(left)}
         </Text>
       )
