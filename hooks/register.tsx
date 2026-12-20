@@ -227,7 +227,7 @@ const resetText = (iso?: string) => {
 const glyphOf = (left: number) =>
   left >= 88 ? '●' : left >= 63 ? '◕' : left >= 38 ? '◑' : left >= 13 ? '◔' : '○'
 // ◕◔ は小さく描かれるので一段大きく。ほかは行のまま
-const glyphSize = (g: string) => (g === '◕' || g === '◔' ? ('heading' as const) : undefined)
+const glyphSize = (g: string) => (g === '◕' || g === '◔' ? ('title' as const) : undefined)
 
 // 円形アイコン（残りの割合だけ色の弧を描く）
 // credit のときは紫の円を一周描き、中に「ｸﾚ」
