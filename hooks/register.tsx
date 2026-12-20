@@ -228,17 +228,18 @@ const glyphOf = (left: number) => (left >= 75 ? '●' : left >= 25 ? '◑' : '�
 
 // 円形アイコン（残りの割合だけ色の弧を描く）
 // credit のときは紫の円を一周描き、中に「ｸﾚ」
-const ring = (left: number | null, size: number, credit = false) => {
+// opt.color で弧の色を変え、opt.bare で中の数字を省く（入力欄の下の小さい円用）
+const ring = (left: number | null, size: number, credit = false, opt: { color?: string; bare?: boolean } = {}) => {
   const r = 15
   const c = 2 * Math.PI * r
   const arc = credit ? c : left === null ? 0 : (c * left) / 100
-  const color = credit ? CREDIT_COLOR : left === null ? '#888888' : colorOf(left)
+  const color = credit ? CREDIT_COLOR : left === null ? '#888888' : opt.color ?? colorOf(left)
   const label = credit ? 'ｸﾚ' : left === null ? '–' : String(left)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 40 40">
 <circle cx="20" cy="20" r="${r}" fill="none" stroke="#8888884d" stroke-width="4"/>
 <circle cx="20" cy="20" r="${r}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round"
  stroke-dasharray="${arc.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 20 20)"/>
-<text x="20" y="24.5" text-anchor="middle" font-family="-apple-system, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#888888">${label}</text>
+${opt.bare ? '' : `<text x="20" y="24.5" text-anchor="middle" font-family="-apple-system, Helvetica, sans-serif" font-size="12" font-weight="600" fill="#888888">${label}</text>`}
 </svg>`
 }
 
@@ -393,7 +394,18 @@ export const register: Register = (on, options) => {
     const jobs = await read($, codex)
     const q = await read($, quota)
     if (list.length === 0 && jobs.length === 0 && q === null) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
+    const els = $.ui.resolve(e)
+    const { Box, Text } = els
+    // 右のパネルと同じ円グラフ（Svg）が使えるならそれを、使えなければ文字の円記号で表す（12/20 佐藤さん「パネルの円を使えないの？」）
+    const Svg = 'Svg' in els ? els.Svg : undefined
+    const mark = (left: number, color: string, alt: string) =>
+      Svg ? (
+        <Svg source={ring(left, 16, false, { color, bare: true })} alt={alt} width={16} height={16} />
+      ) : (
+        <Text color={color} bold>
+          {glyphOf(left)}
+        </Text>
+      )
     const engine = await next(e)
     const time = jobs[0]?.elapsed ?? elapsed(jobs[0]?.startedAt)
     // 行の幅に限りがあるので「◉3分」「◉×2」と最小限に（緑の◉＝Codex。残量の●○と同じ大きさの図形）
@@ -416,9 +428,7 @@ export const register: Register = (on, options) => {
           return (
             <Box flexDirection="row" alignItems="center">
               {i > 0 ? <Text>{'  '}</Text> : null}
-              <Text color={colorOf(left)} bold>
-                {glyphOf(left)}
-              </Text>
+              {mark(left, colorOf(left), labelOf(l))}
               <Text dimColor>
                 {' '}
                 {shortNameOf(l.kind)} {left}%
@@ -438,18 +448,14 @@ export const register: Register = (on, options) => {
             緑＝Codex（5時間/週間の残り）、青＝agy（週間の残り）。名前と詳しい値は右のパネル */}
         {q?.short?.codex ? (
           <Box flexDirection="row" alignItems="center">
-            <Text color={CODEX_COLOR} bold>
-              {glyphOf(q.short.codex.five ?? 0)}
-            </Text>
+            {mark(q.short.codex.five ?? 0, CODEX_COLOR, 'Codex')}
             <Text dimColor>{`${q.short.codex.five ?? '？'}/${q.short.codex.week ?? '？'}`}</Text>
           </Box>
         ) : null}
         {/* agy は行の幅に入りきらないので、枠が残っている（0%でない）ときだけ出す。0%の間は右のパネルだけ */}
         {q?.short && typeof q.short.agy === 'number' && q.short.agy > 0 ? (
           <Box flexDirection="row" alignItems="center">
-            <Text color={AGY_COLOR} bold>
-              {glyphOf(q.short.agy)}
-            </Text>
+            {mark(q.short.agy, AGY_COLOR, 'agy')}
             <Text dimColor>{`${q.short.agy}`}</Text>
           </Box>
         ) : null}
