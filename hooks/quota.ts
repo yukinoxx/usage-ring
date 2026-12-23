@@ -24,6 +24,18 @@ export function md(ms: number): string {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${d.getUTCHours()}:${mm}`
 }
 
+/** 解除までの長さ「あと1時間50分」「あと3日4時間」 */
+export function untilText(ms: number, now: number): string {
+  const min = Math.ceil((ms - now) / 60000)
+  if (min <= 0) return ''
+  const d = Math.floor(min / 1440)
+  const h = Math.floor((min % 1440) / 60)
+  const m = min % 60
+  if (d > 0) return `あと${d}日${h > 0 ? `${h}時間` : ''}`
+  if (h > 0) return `あと${h}時間${m > 0 ? `${m}分` : ''}`
+  return `あと${m}分`
+}
+
 /** 記録の後に枠が戻っていれば 100% とみなす */
 function current(w: Win | null, now: number): Win | null {
   if (w === null) return null
@@ -50,12 +62,12 @@ export function quotaLine(c: CodexQuota, a: AgyQuota, now: number): QuotaLine | 
   if (c !== null) {
     // 行は幅が狭いので「Codex 93/39%」と短く（左が5時間、右が週間）
     parts.push(`Codex ${num(five)}/${num(week)}%`)
-    rows.push({ name: 'Codex 5時間', left: five?.left ?? null, note: back(five) })
-    rows.push({ name: 'Codex 週間', left: week?.left ?? null, note: back(week) })
+    rows.push({ name: 'Codex 5時間', left: five?.left ?? null, note: back(five, now) })
+    rows.push({ name: 'Codex 週間', left: week?.left ?? null, note: back(week, now) })
   }
   if (a !== null) {
     parts.push(`agy ${num(ag)}%`)
-    rows.push({ name: 'agy 週間', left: ag?.left ?? null, note: back(ag) })
+    rows.push({ name: 'agy 週間', left: ag?.left ?? null, note: back(ag, now) })
   }
   const round = (w: Win | null) => (w === null ? null : Math.round(w.left))
   const short = {
@@ -69,8 +81,8 @@ function num(w: Win | null): string {
   return w === null ? '？' : `${Math.round(w.left)}`
 }
 
-function back(w: Win | null): string {
-  return w !== null && w.resetsAt !== null ? `${md(w.resetsAt)} リセット` : ''
+function back(w: Win | null, now: number): string {
+  return w !== null && w.resetsAt !== null ? `${md(w.resetsAt)} リセット（${untilText(w.resetsAt, now)}）` : ''
 }
 
 /** /quota の返事用の長い形 */
@@ -151,7 +163,11 @@ export async function readCodexQuota($: Dollar, home: string): Promise<CodexQuot
             try {
               const rl = pick(JSON.parse(ln))
               if (rl === null) continue
-              return { five: win(rl.primary), week: win(rl.secondary), seenAt: f.mtimeMs }
+              const five = win(rl.primary)
+              const week = win(rl.secondary)
+              // 使い切った直後は、中身が空の別枠（premium）の記録が最後に残る。飛ばして前の記録を読む
+              if (five === null && week === null) continue
+              return { five, week, seenAt: f.mtimeMs }
             } catch {
               continue
             }

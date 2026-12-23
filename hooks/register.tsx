@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { CodexJob, Limit } from '../types'
-import { md, QUOTA_POLL_MS, quotaLine, readAgyQuota, readCodexQuota } from './quota'
+import { md, QUOTA_POLL_MS, quotaLine, readAgyQuota, readCodexQuota, untilText } from './quota'
 import type { AgyQuota, CodexQuota } from './quota'
 
 const PANE = 'usage-ring'
@@ -213,9 +213,10 @@ const resetText = (iso?: string) => {
   if (!iso) return ''
   const t = Date.parse(iso)
   if (Number.isNaN(t)) return ''
+  const left = untilText(t, Date.now())
   const d = new Date(t + 9 * 3600 * 1000)
   const mm = String(d.getUTCMinutes()).padStart(2, '0')
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEK[d.getUTCDay()]}) ${d.getUTCHours()}:${mm} リセット`
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEK[d.getUTCDay()]}) ${d.getUTCHours()}:${mm} リセット${left ? `（${left}）` : ''}`
 }
 
 // 残りの割合を円の記号で（多いほど塗りつぶし）
@@ -324,7 +325,7 @@ export const register: Register = (on, options) => {
     return {
       text: q === null
         ? 'Codex・agy の残り枠は取れませんでした。'
-        : `${q.long}\n（Codex は 5時間の残り/週間の残り、agy は週間の残り）${seen}`,
+        : `${q.rows.map(r => `${r.name}：残り${r.left === null ? '？' : `${Math.round(r.left)}%`}${r.note ? `　${r.note}` : ''}`).join('\n')}${seen ? `\n${seen}` : ''}`,
     }
   })
 
