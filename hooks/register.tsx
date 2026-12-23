@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { CodexJob, Limit } from '../types'
 import { md, QUOTA_POLL_MS, quotaLine, readAgyQuota, readCodexQuota } from './quota'
 import type { AgyQuota, CodexQuota } from './quota'
+import { progressRow } from './progress'
 
 const PANE = 'usage-ring'
 const TITLE = '使用量'
@@ -16,6 +17,10 @@ const codex = atom({ plugin: 'usage-ring', key: 'codex' } as const, [], {
   shape: 'codex-2',
 })
 const CODEX_POLL_MS = 5000
+
+// P-meter（progress-meter）の進み具合。読むだけ
+const progress = { plugin: 'progress-meter', key: 'current' } as const
+const PROGRESS_COLOR = '#8e8cf0'
 
 // Codex・agy の残り枠（行に出す短い文字）
 const quota = atom({ plugin: 'usage-ring', key: 'quota' } as const, null)
@@ -298,7 +303,11 @@ export const register: Register = (on, options) => {
     })
     void refreshQuota($).catch(() => {})
     $.clock.every(QUOTA_POLL_MS, () => refreshQuota($).catch(() => {}))
-    $.clock.every(60 * 1000, () => redrawQuota($).catch(() => {}))
+    $.clock.every(60 * 1000, () => {
+      // P-meter の「更新なし（○分）」は時間だけで変わるので、値が同じでも描き直す
+      $.ui.invalidate('ui.render')
+      return redrawQuota($).catch(() => {})
+    })
     void $.ui.open({ id: PANE, title: TITLE, placement: 'widget' })
     return ran
   })
@@ -353,11 +362,24 @@ export const register: Register = (on, options) => {
 
     // 広げたときの詳細（Claude の枠の下に Codex・agy の枠も並べる）
     const q = await read($, quota)
+    const work = progressRow((await $.state.get(progress)).value, Date.now())
+    const workRow = work ? (
+      <Box flexDirection="row" alignItems="center" gap={1}>
+        {Svg ? (
+          <Svg source={ring(work.percent, 40, false, { color: PROGRESS_COLOR })} alt={work.title} width={40} height={40} />
+        ) : null}
+        <Box flexDirection="column">
+          <Text bold>{work.title}</Text>
+          <Text dimColor>{work.note}</Text>
+        </Box>
+      </Box>
+    ) : null
     if (list.length === 0) {
       return (
         <Box flexDirection="column">
           <Text>まだ使用量が届いていません。</Text>
           <Text dimColor>1回やり取りすると表示されます（サブスクリプション契約時のみ）。</Text>
+          {workRow}
         </Box>
       )
     }
@@ -384,6 +406,7 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>
         ))}
+        {workRow}
       </Box>
     )
   })
